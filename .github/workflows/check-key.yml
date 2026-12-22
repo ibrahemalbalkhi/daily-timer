@@ -1,0 +1,18 @@
+name: check-key
+
+# Proves the key works: starts a status check elsewhere, which changes and sends nothing.
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          GH_TOKEN: ${{ secrets.START_KEY }}
+          TARGET_REPO: ${{ secrets.TARGET_REPO }}
+        run: |
+          if gh workflow run monitor.yml --repo "$TARGET_REPO" -f job=status > /dev/null 2> err.txt; then echo "started"; else grep -oE "HTTP [0-9]+" err.txt | head -1; exit 1; fi
