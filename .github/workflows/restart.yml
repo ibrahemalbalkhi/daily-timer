@@ -1,0 +1,22 @@
+name: restart
+
+# If the timer ever stops, start it again.
+
+on:
+  schedule:
+    - cron: "23 */3 * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          live=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow timer.yml --limit 10 --json status -q '[.[] | select(.status != "completed")] | length')
+          echo "timers waiting: $live"
+          if [ "$live" = 0 ]; then gh workflow run timer.yml --repo "$GITHUB_REPOSITORY"; fi

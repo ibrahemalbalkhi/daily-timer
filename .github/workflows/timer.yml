@@ -1,0 +1,152 @@
+name: timer
+
+# Waits until the set time, presses start on one job elsewhere, then starts the wait for the next day.
+# The waits are environment wait timers: GitHub holds the job without using a machine.
+
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: "Test only: wait this many minutes instead of until the set time"
+        required: false
+      job:
+        description: "Test only: the job to start"
+        required: false
+
+permissions:
+  actions: write
+
+concurrency:
+  group: timer
+  cancel-in-progress: false
+
+env:
+  AT_UTC: "02:30"
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      target: ${{ steps.p.outputs.target }}
+      waits: ${{ steps.p.outputs.waits }}
+    steps:
+      - id: p
+        env:
+          MINUTES: ${{ inputs.minutes }}
+        run: |
+          now=$(date -u +%s)
+          if [[ "$MINUTES" =~ ^[0-9]+$ ]]; then target=$((now + MINUTES * 60))
+          else
+            target=$(date -u -d "today $AT_UTC" +%s)
+            if [ "$target" -le $((now + 60)) ]; then target=$(date -u -d "tomorrow $AT_UTC" +%s); fi
+          fi
+          # Leave 8 minutes for the last job to count down itself.
+          left=$(( (target - now) / 60 - 8 )); waits=","
+          for w in 480 480 240 120 60 30 15 5; do
+            if [ "$left" -ge "$w" ]; then
+              if [[ "$waits" == *",$w,"* ]]; then waits="${waits}again,"; else waits="${waits}$w,"; fi
+              left=$((left - w))
+            fi
+          done
+          echo "target=$target" >> "$GITHUB_OUTPUT"; echo "waits=$waits" >> "$GITHUB_OUTPUT"
+          echo "start at $(date -u -d @$target) after waits $waits"
+
+  wait-480:
+    needs: [plan]
+    if: ${{ !failure() && !cancelled() && contains(needs.plan.outputs.waits, ',480,') }}
+    runs-on: ubuntu-24.04
+    environment: wait-480
+    steps:
+      - run: date -u
+
+  wait-again:
+    needs: [plan, wait-480]
+    if: ${{ !failure() && !cancelled() && contains(needs.plan.outputs.waits, ',again,') }}
+    runs-on: ubuntu-24.04
+    environment: wait-480
+    steps:
+      - run: date -u
+
+  wait-240:
+    needs: [plan, wait-480, wait-again]
+    if: ${{ !failure() && !cancelled() && contains(needs.plan.outputs.waits, ',240,') }}
+    runs-on: ubuntu-24.04
+    environment: wait-240
+    steps:
+      - run: date -u
+
+  wait-120:
+    needs: [plan, wait-480, wait-again, wait-240]
+    if: ${{ !failure() && !cancelled() && contains(needs.plan.outputs.waits, ',120,') }}
+    runs-on: ubuntu-24.04
+    environment: wait-120
+    steps:
+      - run: date -u
+
+  wait-60:
+    needs: [plan, wait-480, wait-again, wait-240, wait-120]
+    if: ${{ !failure() && !cancelled() && contains(needs.plan.outputs.waits, ',60,') }}
+    runs-on: ubuntu-24.04
+    environment: wait-60
+    steps:
+      - run: date -u
+
+  wait-30:
+    needs: [plan, wait-480, wait-again, wait-240, wait-120, wait-60]
+    if: ${{ !failure() && !cancelled() && contains(needs.plan.outputs.waits, ',30,') }}
+    runs-on: ubuntu-24.04
+    environment: wait-30
+    steps:
+      - run: date -u
+
+  wait-15:
+    needs: [plan, wait-480, wait-again, wait-240, wait-120, wait-60, wait-30]
+    if: ${{ !failure() && !cancelled() && contains(needs.plan.outputs.waits, ',15,') }}
+    runs-on: ubuntu-24.04
+    environment: wait-15
+    steps:
+      - run: date -u
+
+  wait-5:
+    needs: [plan, wait-480, wait-again, wait-240, wait-120, wait-60, wait-30, wait-15]
+    if: ${{ !failure() && !cancelled() && contains(needs.plan.outputs.waits, ',5,') }}
+    runs-on: ubuntu-24.04
+    environment: wait-5
+    steps:
+      - run: date -u
+
+  start:
+    needs: [plan, wait-480, wait-again, wait-240, wait-120, wait-60, wait-30, wait-15, wait-5]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Count down
+        env:
+          TARGET: ${{ needs.plan.outputs.target }}
+        run: |
+          left=$((TARGET - $(date -u +%s)))
+          if [ "$left" -gt 0 ]; then sleep $((left < 1200 ? left : 1200)); fi
+          date -u
+      - name: Start the job
+        env:
+          GH_TOKEN: ${{ secrets.START_KEY }}
+          TARGET_REPO: ${{ secrets.TARGET_REPO }}
+          JOB: ${{ inputs.job || 'daily' }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then echo "::error::START_KEY is not set"; exit 1; fi
+          for try in 1 2 3 4 5; do
+            if gh workflow run monitor.yml --repo "$TARGET_REPO" -f job="$JOB" > /dev/null 2>&1; then echo "started"; exit 0; fi
+            sleep $((try * 20))
+          done
+          echo "::error::the job could not be started (is the key still valid?)"; exit 1
+
+  next:
+    needs: [start]
+    if: ${{ !cancelled() && inputs.minutes == '' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Wait for the next day
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run timer.yml --repo "$GITHUB_REPOSITORY"
