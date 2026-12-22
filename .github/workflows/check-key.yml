@@ -15,4 +15,12 @@ jobs:
           GH_TOKEN: ${{ secrets.START_KEY }}
           TARGET_REPO: ${{ secrets.TARGET_REPO }}
         run: |
-          if gh workflow run monitor.yml --repo "$TARGET_REPO" -f job=status > /dev/null 2> err.txt; then echo "started"; else grep -oE "HTTP [0-9]+" err.txt | head -1; exit 1; fi
+          api="https://api.github.com/repos/$TARGET_REPO"
+          ask() { curl -s -o out.json -w "%{http_code}" -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$@"; }
+          echo "key length ${#GH_TOKEN}, kind $(case "$GH_TOKEN" in github_pat_*) echo fine-grained;; ghp_*) echo classic;; *) echo unknown;; esac)"
+          echo "key valid: $(ask https://api.github.com/user)"
+          echo "sees the repository: $(ask "$api")"
+          echo "sees its jobs: $(ask "$api/actions/workflows")"
+          code=$(ask -X POST "$api/actions/workflows/monitor.yml/dispatches" -d '{"ref":"main","inputs":{"job":"status"}}')
+          echo "starts a job: $code $(jq -r '.message? // empty' out.json 2>/dev/null)"
+          case "$code" in 20*) ;; *) exit 1 ;; esac
