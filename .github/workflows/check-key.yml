@@ -24,9 +24,9 @@ jobs:
           code=$(ask -X POST "$api/actions/workflows/monitor.yml/dispatches" -d '{"ref":"main","inputs":{"job":"status"}}')
           echo "starts a job: $code $(jq -r '.message? // empty' out.json 2>/dev/null)"
           case "$code" in 20*) ;; *) exit 1 ;; esac
-      - name: The same start through gh
+      - name: The same command the timer uses
         if: always()
         env:
           GH_TOKEN: ${{ secrets.START_KEY }}
           TARGET_REPO: ${{ secrets.TARGET_REPO }}
-        run: gh --version | head -1; gh workflow run monitor.yml --repo "$TARGET_REPO" -f job=status
+        run: gh workflow run monitor.yml --repo "$TARGET_REPO" --ref main -f job=status > /dev/null && echo "timer command works"

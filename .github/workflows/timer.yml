@@ -135,8 +135,9 @@ jobs:
           JOB: ${{ inputs.job || 'daily' }}
         run: |
           if [ -z "$GH_TOKEN" ]; then echo "::error::START_KEY is not set"; exit 1; fi
+          # The branch is named because the key may not look up the default one.
           for try in 1 2 3 4 5; do
-            if gh workflow run monitor.yml --repo "$TARGET_REPO" -f job="$JOB" > /dev/null 2>&1; then echo "started"; exit 0; fi
+            if gh workflow run monitor.yml --repo "$TARGET_REPO" --ref main -f job="$JOB" > /dev/null; then echo "started"; exit 0; fi
             sleep $((try * 20))
           done
           echo "::error::the job could not be started (is the key still valid?)"; exit 1
