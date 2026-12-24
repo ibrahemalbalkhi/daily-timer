@@ -1,3 +1,3 @@
 # daily-timer
 
-Starts one job at a set time every day.
+Starts jobs at set times every day.

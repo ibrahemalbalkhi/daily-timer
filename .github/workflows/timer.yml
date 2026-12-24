@@ -1,6 +1,6 @@
 name: timer
 
-# Waits until the set time, presses start on one job elsewhere, then starts the wait for the next day.
+# Waits until the next set time, presses start on one job elsewhere, then starts the wait for the next one.
 # The waits are environment wait timers: GitHub holds the job without using a machine.
 
 on:
@@ -21,7 +21,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  AT_UTC: "02:30"
+  # time (UTC) and job; Riyadh is three hours ahead: 05:30, then every two hours from 07:30 to 23:30
+  SLOTS: "02:30=daily 04:30=tags 06:30=tags 08:30=tags 10:30=tags 12:30=tags 14:30=tags 16:30=tags 18:30=tags 20:30=tags"
 
 jobs:
   plan:
@@ -29,16 +30,22 @@ jobs:
     outputs:
       target: ${{ steps.p.outputs.target }}
       waits: ${{ steps.p.outputs.waits }}
+      job: ${{ steps.p.outputs.job }}
     steps:
       - id: p
         env:
           MINUTES: ${{ inputs.minutes }}
         run: |
-          now=$(date -u +%s)
+          now=$(date -u +%s); job=daily
           if [[ "$MINUTES" =~ ^[0-9]+$ ]]; then target=$((now + MINUTES * 60))
           else
-            target=$(date -u -d "today $AT_UTC" +%s)
-            if [ "$target" -le $((now + 60)) ]; then target=$(date -u -d "tomorrow $AT_UTC" +%s); fi
+            target=""
+            for day in today tomorrow; do
+              for slot in $SLOTS; do
+                at=$(date -u -d "$day ${slot%%=*}" +%s)
+                if [ "$at" -gt $((now + 60)) ]; then target=$at; job=${slot#*=}; break 2; fi
+              done
+            done
           fi
           # Leave 8 minutes for the last job to count down itself.
           left=$(( (target - now) / 60 - 8 )); waits=","
@@ -48,8 +55,8 @@ jobs:
               left=$((left - w))
             fi
           done
-          echo "target=$target" >> "$GITHUB_OUTPUT"; echo "waits=$waits" >> "$GITHUB_OUTPUT"
-          echo "start at $(date -u -d @$target) after waits $waits"
+          echo "target=$target" >> "$GITHUB_OUTPUT"; echo "waits=$waits" >> "$GITHUB_OUTPUT"; echo "job=$job" >> "$GITHUB_OUTPUT"
+          echo "start $job at $(date -u -d @$target) after waits $waits"
 
   wait-480:
     needs: [plan]
@@ -132,7 +139,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.START_KEY }}
           TARGET_REPO: ${{ secrets.TARGET_REPO }}
-          JOB: ${{ inputs.job || 'daily' }}
+          JOB: ${{ inputs.job || needs.plan.outputs.job }}
         run: |
           if [ -z "$GH_TOKEN" ]; then echo "::error::START_KEY is not set"; exit 1; fi
           # The branch is named because the key may not look up the default one.
@@ -147,7 +154,7 @@ jobs:
     if: ${{ !cancelled() && inputs.minutes == '' }}
     runs-on: ubuntu-24.04
     steps:
-      - name: Wait for the next day
+      - name: Wait for the next time
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run timer.yml --repo "$GITHUB_REPOSITORY"
